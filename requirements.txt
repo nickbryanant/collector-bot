@@ -1,0 +1,3 @@
+opencv-python>=4.7    # 4.7+ for cv2.aruco.ArucoDetector; tested on 4.10 and 5.0
+numpy
+pyserial              # HC-05 Bluetooth link (not needed with --no-serial)
