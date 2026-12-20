@@ -1,59 +1,48 @@
-# Collector Bot
+# ArUco cube collector
 
-Vision and control software for an autonomous cube-collecting robot. A laptop
-watches the field through an overhead camera, finds the red cubes and the
-robot, and drives the robot over Bluetooth: it collects cubes for 80 seconds,
-then heads for the opponent zone and stops there.
+Vision and control code for a small robot that collects red cubes on its own.
+An overhead USB camera watches the field and a laptop runs `bot.py`, which finds
+the cubes and the robot and sends drive commands to the robot over Bluetooth.
+For the first 80 seconds the robot collects cubes. After that it drives to the
+opponent's zone and stops there.
 
-![Simulated match: the robot collects every cube, then drives to the opponent-zone marker](docs/sim-demo.gif)
+We built this as a team of four for a robotics course at Beijing Institute of
+Technology. This repo only has the laptop side (camera + control).
 
-*Simulated match (see [Testing without the field](#testing-without-the-field)), sped up 2x.*
+![Simulated match](docs/sim-demo.gif)
 
-Built as a four-person robotics course project at Beijing Institute of
-Technology. This repository is the vision and control software.
+*A simulated match at 2x speed (see "Testing without the robot" below).*
 
 ## How it works
 
 ```
-USB camera (overhead) ──> bot.py on a laptop ──HC-05 Bluetooth──> STM32 ──> motor driver
-                          OpenCV: cubes + ArUco        F / L / R / S
+overhead camera -> bot.py (laptop, OpenCV) -> HC-05 Bluetooth -> STM32 -> motors
 ```
 
-Every frame:
+For every frame:
 
-1. **Cubes.** Red is thresholded in HSV (two ranges, because red wraps
-   around the hue circle), cleaned up with morphology, and filtered by area
-   and aspect ratio.
-2. **Robot.** An ArUco marker (`DICT_4X4_50`, ID 0) on top of the robot gives
-   its position (the marker's centre) and heading (centre → middle of the
-   marker's top edge).
-3. **Steering.** The robot drives forward when its target is within 25° of
-   its heading, otherwise it turns toward the target. Once a turn starts, it
-   continues until the target is within 20°. That gap (hysteresis) stops the
-   robot from flicking between "turn" and "forward" at the boundary.
-4. **Match.** SPACE starts the match clock. The robot chases the nearest cube
-   until 80 s, then drives to the ArUco marker in the opponent zone (ID 23)
-   and stops within 50 px of it.
+- **Cubes:** threshold red in HSV. Red needs two ranges because it wraps around
+  the hue circle. Then clean up with morphology and drop blobs that are too
+  small or too long.
+- **Robot:** there's an ArUco marker (4x4, ID 0) on top of the robot. The centre
+  of the marker is the robot's position, and the middle of its top edge gives
+  the heading.
+- **Steering:** if the target is within 25° of the heading, go forward;
+  otherwise turn towards it. Once it starts turning it keeps going until it's
+  within 20°, so it doesn't keep flipping between turning and driving.
+- **End of match:** after 80 s it stops chasing cubes and drives to the second
+  marker (ID 23) in the opponent zone, and stops when it's within 50 px.
 
-| Command | Meaning |
-|---|---|
-| `F` | drive forward |
-| `L` | turn left (anticlockwise, seen from above) |
-| `R` | turn right |
-| `S` | stop |
-
-Each command is one ASCII byte, sent only when it changes.
+The robot only understands four one-byte commands: `F` forward, `L` left,
+`R` right, `S` stop. A command is only sent when it changes.
 
 ## Hardware
 
-- Overhead USB camera, 1280×720 with manual exposure. The robot and both
-  markers must stay in view.
-- Robot: STM32 driving the motors through a motor driver; HC-05 Bluetooth
-  module at 9600 baud.
-- Two printed markers, made with `make_marker.py`:
-  - **ID 0** on top of the robot, with the marker's top edge facing the
-    robot's front.
-  - **ID 23** in the opponent zone.
+- USB camera above the field (1280x720, manual exposure). It has to see the
+  robot and both markers.
+- Robot with an STM32, a motor driver and an HC-05 module at 9600 baud.
+- Two printed markers from `make_marker.py`: ID 0 on the robot (top edge of the
+  marker towards the front of the robot) and ID 23 in the opponent zone.
 
 ## Running it
 
@@ -61,124 +50,89 @@ Each command is one ASCII byte, sent only when it changes.
 pip install -r requirements.txt
 
 python make_marker.py --id 0          # robot marker
-python make_marker.py                 # opponent-zone marker (ID 23)
+python make_marker.py                 # zone marker (ID 23)
 
-python bot.py                         # camera 2, HC-05 on COM6
-python bot.py --camera 0 --port COM5  # other camera / port
-python bot.py --no-serial             # vision only: prints the commands
-python bot.py --video match.mp4       # replay a recording
+python bot.py                         # camera 2, Bluetooth on COM6
+python bot.py --camera 0 --port COM5  # different camera / port
+python bot.py --no-serial             # just print the commands, no robot
+python bot.py --video match.mp4       # run on a recording
 ```
 
-**SPACE** starts or pauses the match (the robot stops and the clock pauses).
-**Q** quits, sending the robot `S` first.
+SPACE starts/pauses the match (pausing stops the robot and the clock), Q quits
+and sends `S` first.
 
-Before a match, run once with `--no-serial` and check that the window shows
-both markers and every cube. The robot's blue heading line should point the
-way it actually drives. If it points backwards or sideways, the marker is
-mounted rotated.
+Tip: run it once with `--no-serial` before a match. Check that every cube and
+both markers are detected, and that the blue heading line points the way the
+robot actually drives. If it doesn't, the marker is stuck on rotated.
 
-## Tuning
+## Settings
 
-All settings are at the top of `bot.py`:
+Everything is at the top of `bot.py`. The ones you're most likely to change:
 
-| Setting | Default | What it does |
-|---|---|---|
-| `MAX_ANGLE_FORWARD` | 25° | drive forward when the target is within this angle |
-| `TURN_UNTIL_ANGLE` | 20° | once turning, keep turning until within this angle (set to 25 to turn this off) |
-| `GO_TO_ZONE_AFTER` | 80 s | when to stop collecting and head for the zone |
-| `ZONE_REACHED_PX` | 50 px | how close to the zone marker counts as arrived |
-| `RED_RANGES` | two HSV ranges | cube colour; retune under new lighting |
-| `CUBE_MIN_AREA`, `CUBE_ASPECT` | 100 px², 0.6–1.8 | rejects specks and long red objects |
-| `MARKER_HOLD_S` | 0.15 s | rides through brief marker dropouts (motion blur, glare) |
+- `MAX_ANGLE_FORWARD` (25°) and `TURN_UNTIL_ANGLE` (20°): when to drive forward
+  and when to stop turning
+- `GO_TO_ZONE_AFTER` (80 s) and `ZONE_REACHED_PX` (50 px)
+- `RED_RANGES`: retune these when the lighting changes
+- `CUBE_MIN_AREA`, `CUBE_ASPECT`: filters for specks and long red things
+- `MARKER_HOLD_S` (0.15 s): how long to keep the last robot position if the
+  marker is briefly lost
 
-Distances are in camera pixels, so they depend on how high the camera is.
+Distances are in pixels, so they depend on how high the camera is mounted.
 
-## Testing without the field
+## Testing without the robot
 
-`sim/` contains a closed-loop simulator. It renders an overhead view of the
-field with real ArUco markers, feeds those frames to the control code, and
-moves a simulated robot according to the commands that come back, with a
-delay like the real camera → laptop → Bluetooth → STM32 chain. The robot's
-body pushes cubes aside, and its front roller collects them.
-`sim/harness.py` runs any version of the script unmodified: it substitutes
-the camera, serial port, clock and keyboard.
+`sim/` has a simple simulator. It draws a
+top-down view of the field with real ArUco markers, feeds the frames to the
+code, and moves a fake robot according to the commands it gets back (with some
+delay, like the real camera -> Bluetooth -> STM32 chain). `sim/harness.py` can
+run any version of the script without changing it.
 
 ```bash
 pip install pytest
-python -m pytest                                      # 23 tests, ~40 s
-python sim/harness.py bot.py --seed 3                 # one simulated 100 s match
-python sim/harness.py bot.py --seed 3 --record m.mp4  # ...and record it
+python -m pytest                                      # 23 tests, about 40 s
+python sim/harness.py bot.py --seed 3                 # one simulated match
+python sim/harness.py bot.py --seed 3 --record m.mp4  # and save a video
 ```
 
-The tests check detection against the simulator's ground truth, steering
-directions, turn hysteresis, the match clock, Bluetooth retry behaviour, and a
-full simulated match.
+## History
 
-## Changes from the original version
+The older versions are in the commit history: the first ArUco version
+(it was also called `bot.py`), then `detect.py` and `detect2.py`, and `aruco.py` for printing
+markers. `bot.py` is a cleaned-up version of `detect2.py` with the same tuning.
+Compared in the simulator over the same 6 matches:
 
-The earlier versions are in the commit history: the first ArUco `bot.py`,
-then `detect.py` and `detect2.py`, plus the marker script `aruco.py`. Every
-change below was checked against `detect2.py`, run unmodified in the
-simulator, over the same six simulated matches:
-
-| Simulated, 6 matches each | original `detect2.py` | this version |
+| | detect2.py | bot.py |
 |---|---|---|
-| Cubes collected | 48 / 48 | 48 / 48 |
-| Ended inside the opponent zone | **0 / 6** | **6 / 6** |
-| Commands sent per match | 49 | 36 |
-| Time to last cube (average) | 17.3 s | 17.6 s |
-| *Robot marker unreadable in 8% of frames (blur, glare):* | | |
-| Unplanned stops per match | 38 | 0 |
-| Commands sent per match | 145 | 34 |
-| *5 frames of control delay instead of 2:* | | |
-| Commands sent per match | 20 | 24 |
-| Time to last cube (average) | 18.1 s | 18.3 s |
+| Cubes collected | 48/48 | 48/48 |
+| Finished inside the opponent zone | 0/6 | 6/6 |
+| Unplanned stops per match (marker unreadable in 8% of frames) | 38 | 0 |
 
-Both versions collect every cube at the same speed. The differences are
-finishing the match in the zone and coping with a noisy camera.
+Both collect cubes just as fast. The main fixes:
 
-What changed, and why:
+- **It never reached the zone.** When the robot arrives, its own body covers
+  the zone marker, so the old code lost the target and stopped about 95 px
+  short. The zone doesn't move, so now it just remembers where it was.
+- **A stop command could get lost.** The old code marked a command as sent
+  before actually sending it. If the Bluetooth write failed, the retries were
+  skipped and the robot kept driving. Now it only counts as sent after the
+  write works.
+- **No freezing when Bluetooth drops.** Reconnecting used to sleep for a
+  second at a time and freeze the camera loop.
+- **The clock now pauses** when the match is paused.
+- **Short marker dropouts** (motion blur, glare) used to make the robot stop
+  and start again. Now it keeps the last position for 0.15 s.
+- Markers are detected before anything is drawn on the frame. Before, a cube's
+  box could be drawn over the robot marker.
+- Camera and port are command-line options, and a camera glitch stops the
+  robot instead of crashing the script.
 
-- **Reaching the zone.** On arrival the robot's own body covers the zone
-  marker. The old code then lost its target and stopped, about 95 px short of
-  the 50 px it needed in every simulated match. The zone marker doesn't move,
-  so its last seen position is now remembered.
-- **A stop command could be lost.** The old `send_command` recorded a command
-  as sent *before* writing it. If the Bluetooth write failed, for example an
-  `S` on pause, every retry was skipped as a duplicate, and the robot kept
-  driving. A command now counts as sent only once it has been written.
-- **No freezes while Bluetooth is down.** Reconnecting used to sleep 1 s twice
-  per new command, freezing the camera loop. Reconnects are now rate-limited
-  and never block.
-- **The clock stands still while paused.** Previously the match clock kept
-  running during a pause, so a long pause could trigger the zone run the
-  moment the match resumed.
-- **Marker dropouts.** If the robot's marker was unreadable for one frame,
-  for example from motion blur, the old code sent `S` and then started again
-  on the next frame. The last pose is now kept for up to 0.15 s, which removes
-  those stop-starts.
-- **Turn hysteresis** (25° to start a turn, 20° to finish it). Without it the
-  robot drives off still up to 25° out and then has to correct, which means
-  more commands and jerkier motion. Finishing at 15° was best with a short
-  delay but worse with a long one. 20° holds up at both.
-- **Detection runs on a clean frame.** The old code drew the red cube boxes
-  onto the frame before looking for the ArUco markers, so a box could cover
-  part of the robot's marker.
-- **Smaller fixes.** A one-frame camera glitch no longer ends the match: the
-  robot is stopped while the camera recovers. Camera index and serial port
-  are command-line options. On-screen text no longer uses `°`, which OpenCV
-  renders as `?`.
-
-These figures come from the simulator, not the real robot. The simulator's
-geometry and speeds are estimates, so treat the comparison as evidence about
-the logic, not a prediction of match scores.
+These numbers come from the simulator, not the real robot. The sizes and speeds
+in it are estimates, so it's a check of the logic rather than a prediction of
+real scores.
 
 ## Files
 
-| File | |
-|---|---|
-| `bot.py` | vision and control: run this |
-| `make_marker.py` | printable ArUco markers |
-| `sim/field_sim.py` | field simulator |
-| `sim/harness.py`, `sim/batch.py` | run scripts against the simulator |
-| `tests/test_bot.py` | tests |
+- `bot.py`: the main program
+- `make_marker.py`: prints ArUco markers
+- `sim/`: field simulator and harness
+- `tests/`: tests
